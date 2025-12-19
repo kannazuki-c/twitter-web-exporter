@@ -159,4 +159,6 @@ export interface Capture {
   data_key: string;
   /** Timestamp when the data was captured. */
   created_at: number;
+  /** Twitter API 返回的 sortIndex，用于保持原始时间线顺序（如书签添加顺序） */
+  sort_index?: string;
 }

@@ -1,6 +1,7 @@
 import { Interceptor } from '@/core/extensions';
 import { db } from '@/core/database';
 import { User } from '@/types';
+import { wrapWithSortIndex } from '@/utils/api';
 import logger from '@/utils/logger';
 
 interface CommunityMembersResponse {
@@ -38,7 +39,7 @@ export const CommunityMembersInterceptor: Interceptor = (req, res, ext) => {
       .filter((user): user is User => user.__typename === 'User');
 
     // Add captured data to the database.
-    db.extAddUsers(ext.name, newData);
+    db.extAddUsers(ext.name, wrapWithSortIndex(newData));
 
     logger.info(`CommunityMembers: ${newData.length} items received`);
   } catch (err) {

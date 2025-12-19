@@ -17,6 +17,31 @@ import {
 import logger from './logger';
 
 /**
+ * 提取的数据项，包含原始数据和 Twitter API 返回的排序索引。
+ * sortIndex 用于保持原始的时间线顺序（如：书签添加顺序）。
+ */
+export interface ExtractedItem<T> {
+  data: T;
+  sortIndex: string;
+}
+
+/**
+ * 将普通数据数组包装为 ExtractedItem 格式。
+ * 用于没有 sortIndex 的场景（如手动构建的数据），使用递增序号来保持原始顺序。
+ *
+ * @param data 要包装的数据数组
+ * @param startIndex 起始序号，默认为 Date.now() 以确保跨批次的唯一性
+ */
+export function wrapWithSortIndex<T>(data: T[], startIndex?: number): ExtractedItem<T>[] {
+  const base = startIndex ?? Date.now();
+  return data.map((item, index) => ({
+    data: item,
+    // 使用时间戳 + 索引来生成排序键，确保保持原始顺序
+    sortIndex: (base * 1000 + index).toString(),
+  }));
+}
+
+/**
  * A generic function to extract data from the API response.
  *
  * @param response The XHR object.
@@ -32,7 +57,7 @@ export function extractDataFromResponse<
   response: XMLHttpRequest,
   extractInstructionsFromJson: (json: R) => TimelineInstructions,
   extractDataFromTimelineEntry: (entry: TimelineEntry<P, TimelineTimelineItem<P>>) => T | null,
-): T[] {
+): ExtractedItem<T>[] {
   const json: R = JSON.parse(response.responseText);
   const instructions = extractInstructionsFromJson(json);
 
@@ -43,13 +68,14 @@ export function extractDataFromResponse<
   // The "TimelineAddEntries" instruction may not exist in some cases.
   const timelineAddEntriesInstructionEntries = timelineAddEntriesInstruction?.entries ?? [];
 
-  const newData: T[] = [];
+  const newData: ExtractedItem<T>[] = [];
 
   for (const entry of timelineAddEntriesInstructionEntries) {
     if (isTimelineEntryItem<P>(entry)) {
       const data = extractDataFromTimelineEntry(entry);
       if (data) {
-        newData.push(data);
+        // 保留 sortIndex 以保持原始时间线顺序
+        newData.push({ data, sortIndex: entry.sortIndex });
       }
     }
   }

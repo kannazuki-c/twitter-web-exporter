@@ -4,7 +4,7 @@ import { exportDB, importInto } from 'dexie-export-import';
 
 import packageJson from '@/../package.json';
 import { Capture, Tweet, User } from '@/types';
-import { extractTweetMedia } from '@/utils/api';
+import { ExtractedItem, extractTweetMedia } from '@/utils/api';
 import { parseTwitterDateTime } from '@/utils/common';
 import { migration_20250609 } from '@/utils/migration';
 import logger from '@/utils/logger';
@@ -12,7 +12,7 @@ import { ExtensionType } from '../extensions';
 import { options } from '../options';
 
 const DB_NAME = packageJson.name;
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 declare global {
   interface Window {
@@ -61,7 +61,23 @@ export class DatabaseManager {
   */
 
   async extGetCaptures(extName: string) {
-    return this.captures().where('extension').equals(extName).toArray().catch(this.logError);
+    // 按 sort_index 降序排序，保持 Twitter 时间线的原始顺序（最新的在前）
+    // sort_index 是 Twitter API 返回的字符串数字，值越大表示越新
+    return this.captures()
+      .where('extension')
+      .equals(extName)
+      .toArray()
+      .then((captures) =>
+        captures.sort((a, b) => {
+          // 如果没有 sort_index（旧数据），按 created_at 排序
+          if (!a.sort_index || !b.sort_index) {
+            return (b.created_at || 0) - (a.created_at || 0);
+          }
+          // sort_index 是字符串数字，直接比较字符串即可（Twitter 的 snowflake ID 格式）
+          return b.sort_index.localeCompare(a.sort_index);
+        }),
+      )
+      .catch(this.logError);
   }
 
   async extGetCaptureCount(extName: string) {
@@ -74,12 +90,23 @@ export class DatabaseManager {
       return [];
     }
     const tweetIds = captures.map((capture) => capture.data_key);
-    return this.tweets()
+    const tweets = await this.tweets()
       .where('rest_id')
       .anyOf(tweetIds)
       .filter((t) => this.filterEmptyData(t))
       .toArray()
       .catch(this.logError);
+
+    if (!tweets) {
+      return [];
+    }
+
+    // Dexie 的 anyOf() 返回的结果是按索引排序的，需要按 captures 的顺序重新排列
+    // 这样可以保持原始的时间线顺序（如：加入书签的时间顺序）
+    const tweetMap = new Map(tweets.map((tweet) => [tweet.rest_id, tweet]));
+    return tweetIds
+      .map((id) => tweetMap.get(id))
+      .filter((tweet): tweet is Tweet => tweet !== undefined);
   }
 
   async extGetCapturedUsers(extName: string) {
@@ -88,12 +115,20 @@ export class DatabaseManager {
       return [];
     }
     const userIds = captures.map((capture) => capture.data_key);
-    return this.users()
+    const users = await this.users()
       .where('rest_id')
       .anyOf(userIds)
       .filter((t) => this.filterEmptyData(t))
       .toArray()
       .catch(this.logError);
+
+    if (!users) {
+      return [];
+    }
+
+    // 按 captures 的顺序重新排列，保持原始的时间线顺序
+    const userMap = new Map(users.map((user) => [user.rest_id, user]));
+    return userIds.map((id) => userMap.get(id)).filter((user): user is User => user !== undefined);
   }
 
   /*
@@ -102,28 +137,30 @@ export class DatabaseManager {
   |--------------------------------------------------------------------------
   */
 
-  async extAddTweets(extName: string, tweets: Tweet[]) {
-    await this.upsertTweets(tweets);
+  async extAddTweets(extName: string, items: ExtractedItem<Tweet>[]) {
+    await this.upsertTweets(items.map((item) => item.data));
     await this.upsertCaptures(
-      tweets.map((tweet) => ({
-        id: `${extName}-${tweet.rest_id}`,
+      items.map((item) => ({
+        id: `${extName}-${item.data.rest_id}`,
         extension: extName,
         type: ExtensionType.TWEET,
-        data_key: tweet.rest_id,
+        data_key: item.data.rest_id,
         created_at: Date.now(),
+        sort_index: item.sortIndex,
       })),
     );
   }
 
-  async extAddUsers(extName: string, users: User[]) {
-    await this.upsertUsers(users);
+  async extAddUsers(extName: string, items: ExtractedItem<User>[]) {
+    await this.upsertUsers(items.map((item) => item.data));
     await this.upsertCaptures(
-      users.map((user) => ({
-        id: `${extName}-${user.rest_id}`,
+      items.map((item) => ({
+        id: `${extName}-${item.data.rest_id}`,
         extension: extName,
         type: ExtensionType.USER,
-        data_key: user.rest_id,
+        data_key: item.data.rest_id,
         created_at: Date.now(),
+        sort_index: item.sortIndex,
       })),
     );
   }
@@ -286,7 +323,13 @@ export class DatabaseManager {
     ];
 
     // Indexes for the "captures" table.
-    const captureIndexPaths: KeyPaths<Capture>[] = ['id', 'extension', 'type', 'created_at'];
+    const captureIndexPaths: KeyPaths<Capture>[] = [
+      'id',
+      'extension',
+      'type',
+      'created_at',
+      'sort_index',
+    ];
 
     // Take care of database schemas and versioning.
     // See: https://dexie.org/docs/Tutorial/Design#database-versioning

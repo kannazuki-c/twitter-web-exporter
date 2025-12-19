@@ -18,6 +18,7 @@ import {
   isTimelineEntrySearchGrid,
   isTimelineEntryTweet,
   isTimelineEntryUser,
+  wrapWithSortIndex,
 } from '@/utils/api';
 import logger from '@/utils/logger';
 
@@ -122,7 +123,7 @@ export const SearchTimelineInterceptor: Interceptor = (req, res, ext) => {
     }
 
     // Finally, add captured tweets to the database.
-    db.extAddTweets(ext.name, newTweets);
+    db.extAddTweets(ext.name, wrapWithSortIndex(newTweets));
     logger.info(`SearchTimeline: ${newTweets.length} items received`);
 
     // TODO: Implement "People" and "Lists" search results.
