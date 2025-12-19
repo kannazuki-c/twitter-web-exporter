@@ -11,6 +11,7 @@ import {
   extractTimelineTweet,
   isTimelineEntryCommunitiesGrid,
   isTimelineEntryItem,
+  wrapWithSortIndex,
 } from '@/utils/api';
 import logger from '@/utils/logger';
 
@@ -88,7 +89,7 @@ export const CommunityTimelineInterceptor: Interceptor = (req, res, ext) => {
     }
 
     // Add captured data to the database.
-    db.extAddTweets(ext.name, newData);
+    db.extAddTweets(ext.name, wrapWithSortIndex(newData));
 
     logger.info(`CommunityTimeline: ${newData.length} items received`);
   } catch (err) {

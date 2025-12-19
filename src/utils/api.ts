@@ -17,6 +17,32 @@ import {
 import logger from './logger';
 
 /**
+ * Extracted data item containing the original data and the sort index from Twitter API.
+ * The sortIndex is used to preserve the original timeline order (e.g., bookmark addition order).
+ */
+export interface ExtractedItem<T> {
+  data: T;
+  sortIndex: string;
+}
+
+/**
+ * Wraps a plain data array into ExtractedItem format.
+ * Used for scenarios without sortIndex (e.g., manually constructed data),
+ * using incremental numbers to preserve the original order.
+ *
+ * @param data The data array to wrap.
+ * @param startIndex Starting index, defaults to Date.now() to ensure uniqueness across batches.
+ */
+export function wrapWithSortIndex<T>(data: T[], startIndex?: number): ExtractedItem<T>[] {
+  const base = startIndex ?? Date.now();
+  return data.map((item, index) => ({
+    data: item,
+    // Use timestamp + index to generate sort key, ensuring original order is preserved.
+    sortIndex: (base * 1000 + index).toString(),
+  }));
+}
+
+/**
  * A generic function to extract data from the API response.
  *
  * @param response The XHR object.
@@ -32,7 +58,7 @@ export function extractDataFromResponse<
   response: XMLHttpRequest,
   extractInstructionsFromJson: (json: R) => TimelineInstructions,
   extractDataFromTimelineEntry: (entry: TimelineEntry<P, TimelineTimelineItem<P>>) => T | null,
-): T[] {
+): ExtractedItem<T>[] {
   const json: R = JSON.parse(response.responseText);
   const instructions = extractInstructionsFromJson(json);
 
@@ -43,13 +69,14 @@ export function extractDataFromResponse<
   // The "TimelineAddEntries" instruction may not exist in some cases.
   const timelineAddEntriesInstructionEntries = timelineAddEntriesInstruction?.entries ?? [];
 
-  const newData: T[] = [];
+  const newData: ExtractedItem<T>[] = [];
 
   for (const entry of timelineAddEntriesInstructionEntries) {
     if (isTimelineEntryItem<P>(entry)) {
       const data = extractDataFromTimelineEntry(entry);
       if (data) {
-        newData.push(data);
+        // Preserve sortIndex to maintain the original timeline order.
+        newData.push({ data, sortIndex: entry.sortIndex });
       }
     }
   }

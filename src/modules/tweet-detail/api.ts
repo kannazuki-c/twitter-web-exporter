@@ -11,6 +11,7 @@ import {
   extractTimelineTweet,
   isTimelineEntryConversationThread,
   isTimelineEntryTweet,
+  wrapWithSortIndex,
 } from '@/utils/api';
 import logger from '@/utils/logger';
 
@@ -104,7 +105,7 @@ export const TweetDetailInterceptor: Interceptor = (req, res, ext) => {
     }
 
     // Add captured tweets to the database.
-    db.extAddTweets(ext.name, newData);
+    db.extAddTweets(ext.name, wrapWithSortIndex(newData));
 
     logger.info(`TweetDetail: ${newData.length} items received`);
   } catch (err) {

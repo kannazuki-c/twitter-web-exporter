@@ -1,6 +1,7 @@
 import { Interceptor } from '@/core/extensions';
 import { db } from '@/core/database';
 import { User } from '@/types';
+import { wrapWithSortIndex } from '@/utils/api';
 import logger from '@/utils/logger';
 
 interface UserDetailResponse {
@@ -22,7 +23,7 @@ export const UserDetailInterceptor: Interceptor = (req, res, ext) => {
     const newData = [json.data.user.result];
 
     // Add captured data to the database.
-    db.extAddUsers(ext.name, newData);
+    db.extAddUsers(ext.name, wrapWithSortIndex(newData));
 
     logger.info(`UserDetail: ${newData.length} items received`);
   } catch (err) {

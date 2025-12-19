@@ -159,4 +159,6 @@ export interface Capture {
   data_key: string;
   /** Timestamp when the data was captured. */
   created_at: number;
+  /** The sortIndex from Twitter API, used to preserve the original timeline order. */
+  sort_index?: string;
 }

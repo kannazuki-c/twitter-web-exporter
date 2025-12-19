@@ -7,7 +7,7 @@ import {
   TimelineTweet,
   Tweet,
 } from '@/types';
-import { extractTimelineTweet, isTimelineEntryProfileGrid } from '@/utils/api';
+import { extractTimelineTweet, isTimelineEntryProfileGrid, wrapWithSortIndex } from '@/utils/api';
 import logger from '@/utils/logger';
 
 interface UserMediaResponse {
@@ -71,7 +71,7 @@ export const UserMediaInterceptor: Interceptor = (req, res, ext) => {
     }
 
     // Add captured tweets to the database.
-    db.extAddTweets(ext.name, newData);
+    db.extAddTweets(ext.name, wrapWithSortIndex(newData));
 
     logger.info(`UserMedia: ${newData.length} items received`);
   } catch (err) {

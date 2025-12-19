@@ -4,7 +4,7 @@ import { exportDB, importInto } from 'dexie-export-import';
 
 import packageJson from '@/../package.json';
 import { Capture, Tweet, User } from '@/types';
-import { extractTweetMedia } from '@/utils/api';
+import { ExtractedItem, extractTweetMedia } from '@/utils/api';
 import { parseTwitterDateTime } from '@/utils/common';
 import { migration_20250609 } from '@/utils/migration';
 import logger from '@/utils/logger';
@@ -12,7 +12,7 @@ import { ExtensionType } from '../extensions';
 import { options } from '../options';
 
 const DB_NAME = packageJson.name;
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 declare global {
   interface Window {
@@ -61,7 +61,23 @@ export class DatabaseManager {
   */
 
   async extGetCaptures(extName: string) {
-    return this.captures().where('extension').equals(extName).toArray().catch(this.logError);
+    // Sort by sort_index in ascending order to preserve the original Twitter timeline order.
+    // sort_index is a string number from Twitter API, smaller values appear first in timeline.
+    return this.captures()
+      .where('extension')
+      .equals(extName)
+      .toArray()
+      .then((captures) =>
+        captures.sort((a, b) => {
+          // Fallback to created_at for legacy data without sort_index.
+          if (!a.sort_index || !b.sort_index) {
+            return (a.created_at || 0) - (b.created_at || 0);
+          }
+          // sort_index is a string number (Twitter snowflake ID format).
+          return a.sort_index.localeCompare(b.sort_index);
+        }),
+      )
+      .catch(this.logError);
   }
 
   async extGetCaptureCount(extName: string) {
@@ -74,12 +90,23 @@ export class DatabaseManager {
       return [];
     }
     const tweetIds = captures.map((capture) => capture.data_key);
-    return this.tweets()
+    const tweets = await this.tweets()
       .where('rest_id')
       .anyOf(tweetIds)
       .filter((t) => this.filterEmptyData(t))
       .toArray()
       .catch(this.logError);
+
+    if (!tweets) {
+      return [];
+    }
+
+    // Dexie's anyOf() returns results sorted by index key, so we need to
+    // reorder them according to captures order to preserve the original timeline order.
+    const tweetMap = new Map(tweets.map((tweet) => [tweet.rest_id, tweet]));
+    return tweetIds
+      .map((id) => tweetMap.get(id))
+      .filter((tweet): tweet is Tweet => tweet !== undefined);
   }
 
   async extGetCapturedUsers(extName: string) {
@@ -88,12 +115,20 @@ export class DatabaseManager {
       return [];
     }
     const userIds = captures.map((capture) => capture.data_key);
-    return this.users()
+    const users = await this.users()
       .where('rest_id')
       .anyOf(userIds)
       .filter((t) => this.filterEmptyData(t))
       .toArray()
       .catch(this.logError);
+
+    if (!users) {
+      return [];
+    }
+
+    // Reorder results according to captures order to preserve the original timeline order.
+    const userMap = new Map(users.map((user) => [user.rest_id, user]));
+    return userIds.map((id) => userMap.get(id)).filter((user): user is User => user !== undefined);
   }
 
   /*
@@ -102,28 +137,30 @@ export class DatabaseManager {
   |--------------------------------------------------------------------------
   */
 
-  async extAddTweets(extName: string, tweets: Tweet[]) {
-    await this.upsertTweets(tweets);
+  async extAddTweets(extName: string, items: ExtractedItem<Tweet>[]) {
+    await this.upsertTweets(items.map((item) => item.data));
     await this.upsertCaptures(
-      tweets.map((tweet) => ({
-        id: `${extName}-${tweet.rest_id}`,
+      items.map((item) => ({
+        id: `${extName}-${item.data.rest_id}`,
         extension: extName,
         type: ExtensionType.TWEET,
-        data_key: tweet.rest_id,
+        data_key: item.data.rest_id,
         created_at: Date.now(),
+        sort_index: item.sortIndex,
       })),
     );
   }
 
-  async extAddUsers(extName: string, users: User[]) {
-    await this.upsertUsers(users);
+  async extAddUsers(extName: string, items: ExtractedItem<User>[]) {
+    await this.upsertUsers(items.map((item) => item.data));
     await this.upsertCaptures(
-      users.map((user) => ({
-        id: `${extName}-${user.rest_id}`,
+      items.map((item) => ({
+        id: `${extName}-${item.data.rest_id}`,
         extension: extName,
         type: ExtensionType.USER,
-        data_key: user.rest_id,
+        data_key: item.data.rest_id,
         created_at: Date.now(),
+        sort_index: item.sortIndex,
       })),
     );
   }
@@ -286,7 +323,13 @@ export class DatabaseManager {
     ];
 
     // Indexes for the "captures" table.
-    const captureIndexPaths: KeyPaths<Capture>[] = ['id', 'extension', 'type', 'created_at'];
+    const captureIndexPaths: KeyPaths<Capture>[] = [
+      'id',
+      'extension',
+      'type',
+      'created_at',
+      'sort_index',
+    ];
 
     // Take care of database schemas and versioning.
     // See: https://dexie.org/docs/Tutorial/Design#database-versioning
